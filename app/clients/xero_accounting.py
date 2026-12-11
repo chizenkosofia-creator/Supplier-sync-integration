@@ -2,6 +2,8 @@
 
 from typing import Any
 
+import simplejson
+
 from app.clients.http import XeroHTTP, parse_json
 from app.services.token_service import Credentials
 
@@ -44,6 +46,18 @@ class XeroAccountingClient:
     ) -> dict[str, Any]:
         return self._write(credentials, f"Invoices/{invoice_id}", invoice, key)
 
+    def find_bills(
+        self, credentials: Credentials, invoice_number: str, contact_id: str
+    ) -> list[dict[str, Any]]:
+        """Bills of this supplier that carry this number (used to spot a bill we created
+        but never linked)."""
+        found = self._get(
+            credentials,
+            "Invoices",
+            {"InvoiceNumbers": invoice_number, "ContactIDs": contact_id},
+        )["Invoices"]
+        return [i for i in found if i.get("Type") == "ACCPAY"]
+
     def get_invoice(self, credentials: Credentials, invoice_id: str) -> dict[str, Any]:
         return self._get(credentials, f"Invoices/{invoice_id}", {})["Invoices"][0]
 
@@ -67,9 +81,14 @@ class XeroAccountingClient:
         response = self._http.request(
             "POST",
             f"{API}/{path}",
-            json={"Invoices": [invoice]},
+            # Amounts go out as exact decimal numbers, never floats.
+            content=simplejson.dumps({"Invoices": [invoice]}, use_decimal=True),
             params={"summarizeErrors": "false"},
-            headers={**_headers(credentials), "Idempotency-Key": key},
+            headers={
+                **_headers(credentials),
+                "Idempotency-Key": key,
+                "Content-Type": "application/json",
+            },
             safe_to_repeat=True,
         )
         return parse_json(response)["Invoices"][0]
