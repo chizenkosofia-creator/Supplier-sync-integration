@@ -13,6 +13,7 @@ from app.clients.xero_accounting import XeroAccountingClient
 from app.clients.xero_oauth import XeroOAuthClient
 from app.core.config import Settings
 from app.core.crypto import TokenCipher
+from app.services.invoice_service import InvoiceService
 from app.services.sync_service import SyncService
 from app.services.token_service import TokenService
 from app.services.token_store import TokenStore
@@ -93,3 +94,11 @@ def get_sync_service(
     client: XeroAccountingClient = Depends(get_accounting_client),
 ) -> SyncService:
     return SyncService(session, gateway, client)
+
+
+def get_invoice_service(
+    session: Session = Depends(get_session),
+    gateway: XeroGateway = Depends(get_gateway),
+    client: XeroAccountingClient = Depends(get_accounting_client),
+) -> InvoiceService:
+    return InvoiceService(session, gateway, client)
