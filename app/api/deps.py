@@ -9,9 +9,11 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.clients.http import XeroHTTP
+from app.clients.xero_accounting import XeroAccountingClient
 from app.clients.xero_oauth import XeroOAuthClient
 from app.core.config import Settings
 from app.core.crypto import TokenCipher
+from app.services.sync_service import SyncService
 from app.services.token_service import TokenService
 from app.services.token_store import TokenStore
 from app.services.xero_gateway import XeroGateway
@@ -79,3 +81,15 @@ def get_gateway(
     oauth: XeroOAuthClient = Depends(get_oauth_client),
 ) -> XeroGateway:
     return XeroGateway(tokens, oauth)
+
+
+def get_accounting_client(http: XeroHTTP = Depends(get_xero_http)) -> XeroAccountingClient:
+    return XeroAccountingClient(http)
+
+
+def get_sync_service(
+    session: Session = Depends(get_session),
+    gateway: XeroGateway = Depends(get_gateway),
+    client: XeroAccountingClient = Depends(get_accounting_client),
+) -> SyncService:
+    return SyncService(session, gateway, client)

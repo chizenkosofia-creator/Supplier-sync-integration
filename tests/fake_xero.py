@@ -1,5 +1,6 @@
 """A small stateful stand-in for the parts of Xero the app uses."""
 
+import uuid
 from urllib.parse import parse_qs
 
 import httpx
@@ -61,3 +62,46 @@ class FakeXero:
     def _delete_connection(self, request: httpx.Request) -> httpx.Response:
         self.connections = False
         return httpx.Response(204)
+
+    # --- Accounting data ---
+
+    def add_contact(self, name: str, status: str = "ACTIVE", **extra) -> str:
+        contact_id = str(uuid.uuid4())
+        self.contacts[contact_id] = {
+            "ContactID": contact_id,
+            "Name": name,
+            "ContactStatus": status,
+            **extra,
+        }
+        return contact_id
+
+    def add_account(self, code: str, name: str, cls="EXPENSE", status="ACTIVE") -> str:
+        account_id = str(uuid.uuid4())
+        self.accounts[account_id] = {
+            "AccountID": account_id,
+            "Code": code,
+            "Name": name,
+            "Class": cls,
+            "Status": status,
+        }
+        return account_id
+
+    def serve_accounting(self) -> None:
+        self.router.get(f"{API}/Contacts").mock(side_effect=self._contacts)
+        self.router.get(f"{API}/Accounts").mock(side_effect=self._accounts)
+
+    def _contacts(self, request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        contacts = list(self.contacts.values())
+        if "IDs" in params:
+            ids = params["IDs"].split(",")
+            contacts = [c for c in contacts if c["ContactID"] in ids]
+        else:
+            contacts = [c for c in contacts if c["ContactStatus"] == "ACTIVE"]
+            page = int(params.get("page", 1))
+            size = int(params.get("pageSize", PAGE_SIZE))
+            contacts = contacts[(page - 1) * size : page * size]
+        return httpx.Response(200, json={"Contacts": contacts})
+
+    def _accounts(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"Accounts": list(self.accounts.values())})
