@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 
 from app.clients import xero_accounting
@@ -133,7 +135,9 @@ def test_imports_say_when_not_connected(client, connected, xero):
         ("post", "/suppliers/refresh"),
         ("post", "/accounts/import"),
     ]:
-        kwargs = {"json": {"contact_ids": ["x"]}} if path == "/suppliers/import" else {}
+        kwargs = (
+            {"json": {"contact_ids": [str(uuid.uuid4())]}} if path == "/suppliers/import" else {}
+        )
         response = getattr(client, method)(path, **kwargs)
         assert response.status_code == 409, path
         assert response.json()["error"] == "not_connected"

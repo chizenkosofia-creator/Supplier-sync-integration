@@ -25,7 +25,7 @@ def list_contacts(
 def import_suppliers(
     body: ImportContactsRequest, service: SyncService = Depends(get_sync_service)
 ) -> ImportContactsResult:
-    return service.import_contacts(body.contact_ids)
+    return service.import_contacts([str(i) for i in body.contact_ids])
 
 
 @router.post("/suppliers/refresh", response_model=ImportContactsResult)

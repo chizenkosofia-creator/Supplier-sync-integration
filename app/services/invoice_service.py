@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.clients.xero_accounting import XeroAccountingClient
-from app.core.errors import AppError, NotConnectedError, XeroError
+from app.core.errors import AppError, NotConnectedError, XeroError, XeroNotFoundError
 from app.db.models import BillLink, ExpenseAccount, SendAttempt, Supplier
 from app.db.session import advisory_xact_lock
 from app.schemas.invoice import (
@@ -22,6 +22,7 @@ from app.schemas.invoice import (
 )
 from app.services.bill_builder import (
     account_option_id,
+    account_option_ids,
     bill_number,
     build_bill,
     compare_total,
@@ -131,7 +132,9 @@ class InvoiceService:
         for number, item in enumerate(invoice.items, start=1):
             option_id = account_option_id(item)
             where = f"Line {number} (item {item.id}, '{item.name}')"
-            if option_id is None:
+            if len(account_option_ids(item)) > 1:
+                problems.append(f"{where} has several values for custom field 12; expected one.")
+            elif option_id is None:
                 problems.append(f"{where} has no Chart of accounts (custom field 12) option.")
             elif option_id not in accounts:
                 problems.append(
@@ -174,15 +177,15 @@ class InvoiceService:
                     break
 
         if existing_id:
-            current = self._client.get_invoice(credentials, existing_id)
-            if current.get("Status") in GONE_STATUSES:
+            gone = self._why_gone(credentials, existing_id)
+            if gone:
                 if not replace_voided:
                     raise BillGone(
-                        f"The linked bill {existing_id} is {current['Status']} in Xero, and Xero "
-                        "does not allow changing it. Nothing was changed. Send again with "
-                        "?replace_voided=true to create a new bill and link it instead.",
+                        f"The linked bill {existing_id} {gone} in Xero, and Xero does not allow "
+                        "changing it. Nothing was changed. Send again with ?replace_voided=true "
+                        "to create a new bill and link it instead.",
                     )
-                notes.append(f"Replaced {current['Status']} bill {existing_id} with a new bill.")
+                notes.append(f"Replaced bill {existing_id} (it {gone}) with a new bill.")
                 existing_id = None
 
         if existing_id:
@@ -211,6 +214,14 @@ class InvoiceService:
                 f"{check.precoro_sum} (difference {check.difference})."
             )
         return Outcome(action, xero_id, notes, check.xero_total if check else None)
+
+    def _why_gone(self, credentials: Any, xero_invoice_id: str) -> str | None:
+        """Why the bill cannot be updated (voided, deleted, removed), or None if it can."""
+        try:
+            status = self._client.get_invoice(credentials, xero_invoice_id).get("Status")
+        except XeroNotFoundError:
+            return "no longer exists"
+        return f"is {status}" if status in GONE_STATUSES else None
 
     @staticmethod
     def _raise_if_refused(saved: dict[str, Any]) -> None:

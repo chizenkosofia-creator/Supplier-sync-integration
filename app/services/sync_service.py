@@ -1,13 +1,15 @@
 """Imports suppliers (Xero contacts) and expense accounts, and keeps their links."""
 
+import functools
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.clients.xero_accounting import CONTACT_PAGE_SIZE, XeroAccountingClient
-from app.core.errors import XeroError
+from app.core.errors import AppError
 from app.db.models import ExpenseAccount, ImportRun, Supplier
 from app.db.session import advisory_xact_lock
 from app.schemas.sync import (
@@ -20,6 +22,26 @@ from app.schemas.sync import (
     XeroContactView,
 )
 from app.services.xero_gateway import XeroGateway
+
+logger = logging.getLogger(__name__)
+
+
+def tracked[**P, R](kind: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """A failed import is kept in the record too, with the messages the user was shown."""
+
+    def decorator(method: Callable[P, R]) -> Callable[P, R]:
+        @functools.wraps(method)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            try:
+                return method(*args, **kwargs)
+            except AppError as exc:
+                service: SyncService = args[0]  # type: ignore[assignment]
+                service._record_failure(kind, exc)
+                raise
+
+        return wrapper
+
+    return decorator
 
 
 def supplier_fields(contact: dict[str, Any]) -> dict[str, Any]:
@@ -71,6 +93,7 @@ class SyncService:
         ]
         return ContactPage(page=page, has_more=len(contacts) >= CONTACT_PAGE_SIZE, contacts=views)
 
+    @tracked("suppliers.import")
     def import_contacts(self, contact_ids: list[str]) -> ImportContactsResult:
         unique_ids = list(dict.fromkeys(contact_ids))
         tenant = self._gateway.tenant_id()
@@ -132,6 +155,7 @@ class SyncService:
         self._session.commit()
         return ImportContactsResult(items=items)
 
+    @tracked("suppliers.refresh")
     def refresh_suppliers(self) -> ImportContactsResult:
         """Re-read every imported supplier's contact; local IDs never change."""
         tenant = self._gateway.tenant_id()
@@ -190,6 +214,7 @@ class SyncService:
 
     # --- chart of accounts (custom field 12) ---
 
+    @tracked("accounts.import")
     def import_accounts(self) -> AccountImportResult:
         tenant = self._gateway.tenant_id()
         accounts = self._gateway.run(tenant, self._client.accounts)
@@ -266,10 +291,12 @@ class SyncService:
             ImportRun(tenant_id=tenant, kind=kind, outcome="success", details=details)
         )
 
-
-def record_failed_import(session: Session, kind: str, exc: XeroError) -> None:
-    """Failed imports are kept in the record too (rolled back work is not)."""
-    session.rollback()
-    session.add(ImportRun(kind=kind, outcome="failed", details={"messages": exc.messages}))
-    session.commit()
-    logging.getLogger(__name__).warning("%s failed: %s", kind, exc.code)
+    def _record_failure(self, kind: str, exc: AppError) -> None:
+        self._session.rollback()
+        self._session.add(
+            ImportRun(
+                kind=kind, outcome="failed", details={"error": exc.code, "messages": exc.messages}
+            )
+        )
+        self._session.commit()
+        logger.warning("%s failed: %s", kind, exc.code)
