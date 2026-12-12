@@ -94,3 +94,17 @@ def connected(client: TestClient, xero: FakeXero) -> TestClient:
     response = client.get("/xero/callback", params={"code": "auth-code", "state": state})
     assert response.status_code == 200, response.text
     return client
+
+
+@pytest.fixture
+def ready(connected, xero):
+    """Connected, with supplier 1 and account options 1 and 2 imported."""
+    contact = xero.add_contact("Acme Ltd")
+    xero.add_account("400", "Advertising")
+    xero.add_account("420", "Travel")
+    xero.serve_accounting()
+    xero.serve_invoices()
+    connected.post("/suppliers/import", json={"contact_ids": [contact]})
+    connected.post("/accounts/import")
+    xero.contact_id = contact
+    return connected

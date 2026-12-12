@@ -1,6 +1,7 @@
 """A small stateful stand-in for the parts of Xero the app uses."""
 
 import json
+import time
 import uuid
 from decimal import Decimal
 from urllib.parse import parse_qs
@@ -26,6 +27,7 @@ class FakeXero:
         self.bills: dict[str, dict] = {}
         self.idempotent: dict[str, httpx.Response] = {}
         self.failures = []
+        self.delay = 0.0  # seconds; widens the window for race conditions
         self.sent = []
         self.total_offset = Decimal("0")
         self.refusal = None
@@ -44,6 +46,7 @@ class FakeXero:
     # --- OAuth ---
 
     def _token(self, request: httpx.Request) -> httpx.Response:
+        time.sleep(self.delay)
         form = parse_qs(request.content.decode())
         if self.revoked and form["grant_type"] == ["refresh_token"]:
             return httpx.Response(400, json={"error": "invalid_grant"})
@@ -98,6 +101,7 @@ class FakeXero:
         self.router.get(f"{API}/Accounts").mock(side_effect=self._accounts)
 
     def _contacts(self, request: httpx.Request) -> httpx.Response:
+        time.sleep(self.delay)
         params = request.url.params
         contacts = list(self.contacts.values())
         if "IDs" in params:

@@ -11,11 +11,17 @@ def bill_number(invoice: PrecoroInvoice) -> str:
     return (invoice.invoice_number or "").strip() or invoice.idn
 
 
+def account_option_ids(item: PrecoroItem) -> list[int]:
+    return [
+        value.option_id
+        for value in item.custom_fields
+        if value.custom_field_id == CHART_OF_ACCOUNTS_FIELD_ID
+    ]
+
+
 def account_option_id(item: PrecoroItem) -> int | None:
-    for value in item.custom_fields:
-        if value.custom_field_id == CHART_OF_ACCOUNTS_FIELD_ID:
-            return value.option_id
-    return None
+    option_ids = account_option_ids(item)
+    return option_ids[0] if option_ids else None
 
 
 def line_description(item: PrecoroItem) -> str:

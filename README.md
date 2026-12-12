@@ -60,7 +60,8 @@ TEST_DATABASE_URL=postgresql+psycopg://precoro:precoro@localhost:5432/precoro_te
 The tests use a real PostgreSQL (the locking and uniqueness rules are part of what is tested)
 and a fake Xero (`respx`); a request that is not faked fails the test, so nothing reaches the network.
 They cover every row of the scenario table in the task, plus retries, idempotency keys, token
-encryption and log redaction.
+encryption, log redaction, odd Xero answers, and races (parallel imports, parallel sends of one
+invoice, parallel use of an expired token: only one refresh is made).
 
 ## 5. How it is built
 
@@ -105,6 +106,8 @@ Nothing runtime-related is a module global: settings, the DB engine and the `htt
   Logs pass through a redacting formatter (also uvicorn's access log, which would print the OAuth `code`).
 
 **Imports**
+- `contact_ids` must be GUIDs (otherwise 422 before Xero is called). Every import, refresh and failed
+  import is stored in `import_runs`.
 - Suppliers: list is one page per call (Xero's 100). Import by `ContactID` is idempotent; archived or unknown
   contacts are reported, not imported. Refresh updates name, email, tax number and currency in place.
 - Accounts: only `Class == EXPENSE` and `Status == ACTIVE`, matched on `AccountID`. An account that later
@@ -125,6 +128,9 @@ Nothing runtime-related is a module global: settings, the DB engine and the `htt
   changes nothing, records a failed attempt that says so, and keeps the link. Silently creating a second bill
   would hide that someone voided the first on purpose. If they really want a new bill, `POST
   /invoices/send?replace_voided=true` creates one and re-links; the old bill's ID stays in the attempt history.
+- If the linked bill no longer exists in Xero (404) it is handled like a voided one: nothing is changed,
+  the failure is recorded, and `?replace_voided=true` creates a new bill.
+- A line with two values for custom field 12 is refused in the pre-flight (it is ambiguous).
 - Sends of the same invoice are serialised with a PostgreSQL advisory lock.
 - HTTP status of `/invoices/send`: 200 sent; 422 pre-flight failed or Xero refused the data (Xero's own
   messages in `messages`); 409 not connected or bill voided; 502/503 Xero unavailable or rate limited.

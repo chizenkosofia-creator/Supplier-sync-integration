@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import BaseModel, Field
 
 
@@ -18,7 +20,7 @@ class ContactPage(BaseModel):
 
 
 class ImportContactsRequest(BaseModel):
-    contact_ids: list[str] = Field(min_length=1, max_length=500)
+    contact_ids: list[UUID] = Field(min_length=1, max_length=500)
 
 
 class SupplierOut(BaseModel):
