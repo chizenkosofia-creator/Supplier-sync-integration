@@ -19,7 +19,7 @@ Python 3.12+, FastAPI, SQLAlchemy 2 (sync), Alembic, httpx, Pydantic v2. No Xero
 ```bash
 docker compose up -d db                      # PostgreSQL 16 on localhost:5432 (or use your own)
 python3.12 -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
+pip install -r requirements-dev.txt   # runtime only: requirements.txt
 cp .env.example .env                         # then fill in the values below
 alembic upgrade head                         # creates the tables
 uvicorn app.main:create_app --factory --port 8000
