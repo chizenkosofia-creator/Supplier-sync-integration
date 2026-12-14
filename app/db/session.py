@@ -3,7 +3,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 
 def build_engine(database_url: str) -> Engine:
-    # hide_parameters keeps bound values (which include tokens) out of errors and logs.
     return create_engine(
         database_url, pool_pre_ping=True, pool_size=10, max_overflow=20, hide_parameters=True
     )

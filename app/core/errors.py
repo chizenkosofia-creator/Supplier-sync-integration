@@ -1,6 +1,3 @@
-"""Domain errors. `main.py` turns any AppError into a JSON response."""
-
-
 class AppError(Exception):
     status_code = 500
     code = "error"
@@ -36,7 +33,6 @@ class XeroError(AppError):
 
 class XeroRejectedError(XeroError):
     """Xero refused the request (400 and other 4xx). Retrying will not help."""
-
     status_code = 422
     code = "xero_rejected"
 
@@ -51,7 +47,6 @@ class XeroNotFoundError(XeroError):
 
 class XeroUnavailableError(XeroError):
     """5xx or network failure: a write may or may not have been applied."""
-
     code = "xero_unavailable"
 
 
@@ -62,5 +57,4 @@ class XeroRateLimitedError(XeroError):
 
 class InvalidGrantError(XeroError):
     """Xero no longer accepts the refresh token or authorization code."""
-
     code = "invalid_grant"
