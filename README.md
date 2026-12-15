@@ -1,8 +1,8 @@
-# Precoro to Xero Sync
+# Supplier sync integration
 
 A FastAPI and PostgreSQL service that connects to a Xero organisation using custom OAuth 2.0 logic over `httpx`, imports suppliers and expense accounts, and sends Precoro invoices as Xero bills.
 
-Built with Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, httpx, and Pydantic v2 without Xero SDKs or third-party OAuth wrappers.
+Built with Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, httpx, and Pydantic.
 
 ---
 
@@ -12,11 +12,9 @@ Built with Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, httpx, and Pydantic v2 
 
 Sign in at [developer.xero.com](https://developer.xero.com) and create a new **Web app** under **My Apps**. Use any valid company URL and set the redirect URI to `http://localhost:8000/xero/callback` so it matches `XERO_REDIRECT_URI` exactly.
 
-Copy the **Client ID** and generate a **Client secret** right away because the secret is shown only once. Open **Demo Company** in Xero (its free sandbox environment, which lasts 28 days and can be reset) and note its currency, usually `USD` or your selected region, so your test invoices match it.
+Copy the **Client ID** and generate a **Client secret** right away because the secret is shown only once. Open **Demo Company** in Xero.
 
 ### Configuration and Startup
-
-Start PostgreSQL (for example via Docker Compose or a local PostgreSQL 16 instance), create and activate a virtual environment, install dependencies, run migrations, and start the API server:
 
 ```bash
 docker compose up -d db
@@ -56,35 +54,45 @@ Tests run against a **real PostgreSQL database** (to verify locking, uniqueness 
 Create a test database whose name ends with `_test` (its contents are wiped before test runs), then run `pytest`:
 
 ```bash
-createdb precoro_test
-TEST_DATABASE_URL=postgresql+psycopg://precoro:precoro@localhost:5432/precoro_test pytest
+docker compose exec -T db psql -U precoro -d postgres -c "CREATE DATABASE precoro_test TEMPLATE template0 LOCALE 'C.UTF-8';"
+# Linux / macOS / Git Bash
+export TEST_DATABASE_URL=postgresql+psycopg://precoro:precoro@localhost:5432/precoro_test
+pytest
 
+# Windows PowerShell
+$env:TEST_DATABASE_URL="postgresql+psycopg://precoro:precoro@localhost:5432/precoro_test"
+pytest
 ```
 
 ---
 
-## Decisions, Assumptions, and Open Questions
+## Steps With More Time
 
-### Key Decisions and Assumptions
-
-* **OAuth state and token refresh:** State values are 32 random bytes stored hashed in the database, single-use, valid for 10 minutes, and bound to an `HttpOnly` cookie. Because Xero rotates refresh tokens on every refresh, token refreshes run under a row lock (`SELECT ... FOR UPDATE`) and commit immediately to prevent concurrent refreshes from invalidating the token chain.
-* **Tenant isolation:** Suppliers, expense accounts, and invoice links are scoped by `tenant_id` and unique on `(tenant_id, xero_id)` so reconnecting a different organisation does not mix records across tenants.
-* **Account filtering and pre-flight validation:** Only active expense accounts (`Class == EXPENSE`, `Status == ACTIVE`) with an account code are imported. If an account later becomes inactive in Xero, it is marked inactive locally and fails pre-flight validation with a clear message rather than silently breaking a send.
-* **Bill totals and voided bills:** Bills are sent as `ACCPAY` with `AUTHORISED` status and `LineAmountTypes: NoTax` (`TaxType: NONE`), using `Decimal` arithmetic end to end. Xero's `Total` is compared against Precoro's `sum` in `total_check`. If a linked bill in Xero is voided, deleted, or missing (`404`), the service does not silently create a replacement bill unless `?replace_voided=true` is explicitly requested.
-* **Retries, logging, and unmapped fields:** Rate limits (`429` with reasonable `Retry-After`) and transient `5xx`/network errors retry with backoff on safe/idempotent write operations (`Idempotency-Key`), while log formatters redact sensitive values and OAuth codes. Fields with no matching target on Xero `ACCPAY` bills under current scope (such as `note` or standalone `net_sum` / `tax_sum`) are intentionally left unmapped.
+* Support taxes, attachments, bill history notes
+* Move token refresh to an async client
+* Add web page 
 
 ---
+### Key Decisions & Assumptions
 
-## Next Steps With More Time
+- ** Instead of using the official Xero SDK, I built the OAuth flow, token refresh, and API requests directly on top of `httpx`. This keeps token storage, retries, and error handling transparent and easy to debug.
+- ** Each line item maps `option_id` from custom field `12` to an active `EXPENSE` account imported from Xero. All bills are sent with `LineAmountTypes: "NoTax"` and `TaxType: "NONE"`.
+- ** If `invoice_number` is present, it goes straight to Xero's `InvoiceNumber`. If it's missing or blank, the service falls back to `idn`.
+- ** Once a `precoro_invoice_id` is linked to a Xero `InvoiceID`, any subsequent send updates that same `ACCPAY` (`AUTHORISED`) bill instead of creating a new one. If the bill was already `VOIDED` in Xero, the update is blocked cleanly instead of silently creating a duplicate.
+- ** Xero's returned `Total` is compared against the incoming `sum` using `Decimal` values so rounding or line-item discrepancies get caught right away.
 
-* Persist send intent (`idempotency_key` and payload) before calling Xero, paired with a reconciliation job to detect and link unlinked bills.
-* Move bulk imports and refreshes to background workers, and add pagination to `GET /suppliers`.
-* Add full multi-organisation support, endpoint authentication, and role-based access control.
-* Support taxes, attachments, bill history notes, and metrics around Xero rate-limit headers (`X-MinLimit-Remaining`).
-* Move token refresh to an async client and add a lightweight web UI over the API.
+### Questions I Would Clarify for Production
+
+- **Since Xero bills don't have a top-level note field matching Precoro's `note`, should we keep `note` local-only or append it to line item descriptions?
 
 ---
 
 ## What Happens If the App Crashes Right After Xero Creates a Bill Before Saving the Link?
 
-If the process crashes after Xero creates the bill but before the local link row is committed, Xero holds a bill that the local database has not linked yet, so a naive retry could create a duplicate. Retries within the same send reuse the `Idempotency-Key` (though Xero only retains idempotency entries for a few minutes), and before creating a bill without a link, the service checks Xero for existing bills from that supplier with the same invoice number so it can link and update a matching bill instead of duplicating it. The remaining edge case is a supplier with two different bills sharing the same invoice number, which is best closed by writing the send intent before calling Xero, running a reconciliation job for unlinked bills, and storing the Precoro invoice ID in a field such as Xero's bill `Url` for exact lookup.
+If the process crashes right after Xero creates the bill—before the local link row is committed to Postgres—Xero has a bill that our database doesn't know about yet, so a simple retry could create a duplicate.
+To reduce that risk, retries within the same request reuse the `Idempotency-Key`. Before creating a new bill when no local link exists, the service also checks Xero for existing bills from that supplier with the same invoice number so it can link and update the existing bill instead of duplicating it.
+The remaining edge case is when the same supplier legitimately has two different bills with the exact same invoice number. In production, I'd close that gap by saving a "send intent" record before calling Xero, storing the Precoro invoice ID in the bill's `Url` field for exact lookups, and running a background reconciliation job to match any unlinked bills.
+
+## Screenshots
+
+The requested screenshots demonstrating the bill creation in Xero Demo Company are attached in the GitHub repository / pull request.
