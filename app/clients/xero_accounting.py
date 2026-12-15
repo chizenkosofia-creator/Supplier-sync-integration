@@ -10,7 +10,7 @@ from app.services.token_service import Credentials
 
 API = "https://api.xero.com/api.xro/2.0"
 CONTACT_PAGE_SIZE = 100
-IDS_PER_REQUEST = 40  # keeps the query string short
+IDS_PER_REQUEST = 40
 
 
 class XeroAccountingClient:

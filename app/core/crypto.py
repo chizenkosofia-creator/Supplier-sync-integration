@@ -3,7 +3,7 @@ from pydantic import SecretStr
 
 
 class TokenCipher:
-    """Encrypts tokens at rest when TOKEN_ENCRYPTION_KEY is set; otherwise stores them as is."""
+    """Encrypts tokens at rest when TOKEN_ENCRYPTION_KEY is set"""
 
     def __init__(self, key: SecretStr | None) -> None:
         self._fernet = Fernet(key.get_secret_value()) if key else None
